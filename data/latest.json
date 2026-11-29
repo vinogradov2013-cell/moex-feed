@@ -1,1 +1,1 @@
-{"last": 12.3135, "updatetime": "23:50:01", "systime": "2026-11-27 23:50:01"}
+{"last": 12.3135, "time": "18:59:42", "updatetime": "23:50:01", "systime": "2026-11-27 23:50:01", "futures": {"USD": {"secid": "USDRUBF", "last": 82.57, "time": "23:49:35", "systime": "2026-11-27 23:50:05", "tradedate": "2026-11-27"}, "EUR": {"secid": "EURRUBF", "last": 90.43, "time": "23:47:26", "systime": "2026-11-27 23:50:05", "tradedate": "2026-11-27"}, "CNY": {"secid": "CNYRUBF", "last": 12.357, "time": "23:49:59", "systime": "2026-11-27 23:50:05", "tradedate": "2026-11-27"}}}
