@@ -3,7 +3,7 @@
 Только стандартная библиотека Python. Запуск: python fetch.py
 - data/moex_cny.csv — дневные итоги торгов с 2013 года: открытие, максимум, минимум, закрытие,
   средневзвешенная цена, число сделок (дописываются последние дни);
-- data/latest.json — последняя цена и время обновления.
+- data/latest.json — последняя цена юаня («завтра») и вечных фьючерсов на доллар, евро и юань, со временем сделок.
 """
 
 from __future__ import annotations
@@ -89,10 +89,28 @@ def update_history(today: dt.date) -> int:
     return len(rows)
 
 
+# «Вечные» фьючерсы на валюту (срочный рынок): торгуются до 23:50 и, когда биржа проводит торги
+# выходного дня, — в выходные. Их цена — рыночный курс доллара, евро и юаня.
+FUTURES = {"USD": "USDRUBF", "EUR": "EURRUBF", "CNY": "CNYRUBF"}
+
+
+def _marketdata(path: str, columns: str) -> dict:
+    data = get_json(path, {"iss.only": "marketdata", "marketdata.columns": columns})["marketdata"]
+    return dict(zip(data["columns"], data["data"][0])) if data["data"] else {}
+
+
 def update_latest() -> dict:
-    data = get_json(SECURITY, {"iss.only": "marketdata", "marketdata.columns": "LAST,UPDATETIME,SYSTIME"})["marketdata"]
-    row = dict(zip(data["columns"], data["data"][0])) if data["data"] else {}
-    latest = {"last": row.get("LAST"), "updatetime": row.get("UPDATETIME"), "systime": row.get("SYSTIME")}
+    spot = _marketdata(SECURITY, "LAST,TIME,UPDATETIME,SYSTIME")
+    latest = {"last": spot.get("LAST"), "time": spot.get("TIME"), "updatetime": spot.get("UPDATETIME"), "systime": spot.get("SYSTIME")}
+    futures = {}
+    for currency, secid in FUTURES.items():
+        try:
+            row = _marketdata(f"engines/futures/markets/forts/securities/{secid}", "LAST,TIME,SYSTIME,TRADEDATE")
+            futures[currency] = {"secid": secid, "last": row.get("LAST"), "time": row.get("TIME"),
+                                 "systime": row.get("SYSTIME"), "tradedate": row.get("TRADEDATE")}  # fmt: skip
+        except Exception as exc:  # noqa: BLE001 — одна бумага не должна мешать остальным
+            print(f"{secid}: {type(exc).__name__}: {exc}")
+    latest["futures"] = futures
     LATEST.write_text(json.dumps(latest, ensure_ascii=False) + "\n")
     return latest
 

@@ -1,9 +1,9 @@
 # moex-feed
 
-Public mirror of Moscow Exchange daily results and the latest price for the Chinese yuan (CNYRUB_TOM), refreshed hourly on weekdays by GitHub Actions.
+Public mirror of Moscow Exchange daily results for the Chinese yuan (CNYRUB_TOM) and the latest prices of the yuan and the perpetual dollar, euro and yuan futures, refreshed hourly by GitHub Actions.
 
 - `data/moex_cny.csv` — daily results since 2013: open, high, low, close, weighted average price, number of trades
-- `data/latest.json` — latest price and its update time
+- `data/latest.json` — latest price of the yuan (CNYRUB_TOM) and of the perpetual futures on the dollar, euro and yuan (USDRUBF, EURRUBF, CNYRUBF), with trade times
 
 Source: [Moscow Exchange ISS](https://iss.moex.com) — free delayed data. Mirrored as is for non-commercial use; all rights to the data belong to Moscow Exchange. No warranty of completeness or accuracy.
 
