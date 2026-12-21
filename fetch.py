@@ -3,7 +3,9 @@
 Только стандартная библиотека Python. Запуск: python fetch.py
 - data/moex_cny.csv — дневные итоги торгов с 2013 года: открытие, максимум, минимум, закрытие,
   средневзвешенная цена, число сделок (дописываются последние дни);
-- data/latest.json — последняя цена юаня («завтра») и вечных фьючерсов на доллар, евро и юань, со временем сделок.
+- data/latest.json — последняя цена юаня («завтра») и вечных фьючерсов на доллар, евро и юань, со временем сделок;
+- data/cbr_rates.csv, data/key_rate.csv — официальные курсы ЦБ (доллар, евро, юань) с 2010 года и ключевая ставка:
+  запасной путь для бота, если сайт ЦБ не ответит его серверу.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import ssl
 import time
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ISS = "https://iss.moex.com/iss"
@@ -115,13 +118,106 @@ def update_latest() -> dict:
     return latest
 
 
+# Банк России: официальные курсы и ключевая ставка — те же запросы, что делает бот.
+CBR_DYNAMIC = "https://www.cbr.ru/scripts/XML_dynamic.asp"
+CBR_SOAP = "https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx"
+CBR_CODES = {"USD": "R01235", "EUR": "R01239", "CNY": "R01375"}
+CBR_START = dt.date(2010, 1, 1)
+CBR_RATES = DATA / "cbr_rates.csv"
+KEY_RATE = DATA / "key_rate.csv"
+KEY_RATE_REQUEST = """<?xml version="1.0" encoding="utf-8"?>
+<soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">
+  <soap12:Body>
+    <KeyRate xmlns="http://web.cbr.ru/">
+      <fromDate>{start}</fromDate>
+      <ToDate>{end}</ToDate>
+    </KeyRate>
+  </soap12:Body>
+</soap12:Envelope>"""
+
+
+def cbr_request(url: str, data: bytes | None = None, headers: dict | None = None) -> bytes:
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, **(headers or {})})
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.read()
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(5 * 2**attempt)
+    raise RuntimeError("unreachable")
+
+
+def read_csv(path: Path, key_columns: int) -> dict[tuple, list[str]]:
+    if not path.exists():
+        return {}
+    with path.open(newline="") as f:
+        rows = [row for row in csv.reader(f) if row]
+    return {tuple(row[:key_columns]): row for row in rows[1:]}
+
+
+def write_csv(path: Path, header: list[str], rows: dict[tuple, list[str]]) -> None:
+    DATA.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(rows[k] for k in sorted(rows))
+    tmp.replace(path)
+
+
+def update_cbr_rates(today: dt.date) -> int:
+    """Курсы с перекрытием OVERLAP; ЦБ публикует курс на завтра заранее. Формат — как в data/ бота."""
+    rows = read_csv(CBR_RATES, 2)
+    last = max((dt.date.fromisoformat(d) for d, _ in rows), default=None)
+    start = CBR_START if last is None else last - OVERLAP
+    end = today + dt.timedelta(days=1)
+    for currency, code in CBR_CODES.items():
+        chunk = start
+        while chunk <= end:  # по годам, чтобы не упираться в размер ответа
+            chunk_end = min(dt.date(chunk.year, 12, 31), end)
+            query = {"date_req1": chunk.strftime("%d/%m/%Y"), "date_req2": chunk_end.strftime("%d/%m/%Y"), "VAL_NM_RQ": code}
+            root = ET.fromstring(cbr_request(f"{CBR_DYNAMIC}?" + urllib.parse.urlencode(query)))
+            for record in root.iter("Record"):
+                date = dt.datetime.strptime(record.get("Date"), "%d.%m.%Y").date().isoformat()
+                value = float(record.findtext("Value").replace(",", ".")) / int(record.findtext("Nominal"))
+                rows[(date, currency)] = [date, currency, repr(round(value, 6))]
+            chunk = chunk_end + dt.timedelta(days=1)
+    write_csv(CBR_RATES, ["date", "currency", "rate"], rows)
+    return len(rows)
+
+
+def update_key_rate(today: dt.date) -> int:
+    rows = read_csv(KEY_RATE, 1)
+    last = max((dt.date.fromisoformat(d) for (d,) in rows), default=None)
+    start = dt.date(2013, 9, 13) if last is None else last - OVERLAP
+    body = KEY_RATE_REQUEST.format(start=start.isoformat(), end=today.isoformat()).encode("utf-8")
+    root = ET.fromstring(cbr_request(CBR_SOAP, body, {"Content-Type": "application/soap+xml; charset=utf-8"}))
+    for element in root.iter():
+        if element.tag.rsplit("}", 1)[-1] != "KR":
+            continue
+        fields = {child.tag.rsplit("}", 1)[-1]: child.text for child in element}
+        date = fields["DT"][:10]
+        rows[(date,)] = [date, repr(float(fields["Rate"]))]
+    write_csv(KEY_RATE, ["date", "key_rate"], rows)
+    return len(rows)
+
+
 if __name__ == "__main__":
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date()
-    # Части независимы: сбой истории не мешает обновить последние цены, и наоборот.
+    # Части независимы: сбой одной не мешает обновить остальные.
     ok = 0
-    for title, step in (("Дней в истории", update_history), ("Последняя цена", update_latest)):
+    # ЦБ — первым: он отвечает быстро, а биржа иногда зависает до лимита времени шага.
+    steps = (
+        ("Курсы ЦБ, строк", lambda: update_cbr_rates(today)),
+        ("Ключевая ставка, дней", lambda: update_key_rate(today)),
+        ("Дней в истории", lambda: update_history(today)),
+        ("Последняя цена", update_latest),
+    )
+    for title, step in steps:
         try:
-            print(f"{title}:", step(today) if step is update_history else step(), flush=True)
+            print(f"{title}:", step(), flush=True)
             ok += 1
         except Exception as exc:  # noqa: BLE001
             print(f"{title}: ошибка: {type(exc).__name__}: {exc}", flush=True)
