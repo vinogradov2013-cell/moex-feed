@@ -3,7 +3,8 @@
 Только стандартная библиотека Python. Запуск: python fetch.py
 - data/moex_cny.csv — дневные итоги торгов с 2013 года: открытие, максимум, минимум, закрытие,
   средневзвешенная цена, число сделок (дописываются последние дни);
-- data/latest.json — последняя цена юаня («завтра») и вечных фьючерсов на доллар, евро и юань, со временем сделок.
+- data/latest.json — последняя цена юаня («завтра») и вечных фьючерсов на доллар, евро и юань, со временем сделок;
+- data/fred_<серия>.csv — нефть Brent и курсы доллара из FRED (ФРС Сент-Луиса) с 2010 года, как их отдаёт FRED.
 """
 
 from __future__ import annotations
@@ -115,7 +116,46 @@ def update_latest() -> dict:
     return latest
 
 
+# FRED: нефть Brent, юаней за доллар, долларов за евро, индекс доллара. С зарубежных облачных серверов
+# FRED часто отвечает «Access Denied», поэтому бот берёт эти файлы отсюда.
+FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+FRED_SERIES = ["DCOILBRENTEU", "DEXCHUS", "DEXUSEU", "DTWEXBGS"]
+FRED_START = "2010-01-01"
+
+
+def update_fred() -> dict[str, str]:
+    """Каждая серия — отдельно: сбой одной не мешает остальным и Мосбирже. Файл меняется только на правильный CSV."""
+    result = {}
+    for series in FRED_SERIES:
+        url = f"{FRED_URL}?" + urllib.parse.urlencode({"id": series, "cosd": FRED_START})
+        try:
+            for attempt in range(3):
+                try:
+                    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                    with urllib.request.urlopen(request, timeout=60) as response:
+                        text = response.read().decode("utf-8")
+                    break
+                except OSError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(10 * 2**attempt)
+            lines = text.strip().splitlines()
+            header = lines[0].split(",") if lines else []
+            if len(header) != 2 or header[1] != series or len(lines) < 100:
+                raise ValueError(f"неожиданный ответ: {text[:80]!r}")
+            path = DATA / f"fred_{series}.csv"
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(text.strip() + "\n")
+            tmp.replace(path)
+            result[series] = f"{len(lines) - 1} строк, последняя {lines[-1]}"
+        except Exception as exc:  # noqa: BLE001
+            result[series] = f"ошибка: {type(exc).__name__}: {exc}"
+    return result
+
+
 if __name__ == "__main__":
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date()
     print("Дней в истории:", update_history(today))
     print("Последняя цена:", update_latest())
+    for name, outcome in update_fred().items():
+        print(f"FRED {name}: {outcome}")
