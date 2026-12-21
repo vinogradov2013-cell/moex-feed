@@ -157,14 +157,15 @@ if __name__ == "__main__":
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date()
     # Части независимы: сбой одной (например, тайм-аут биржи) не мешает обновить остальные.
     # Задача падает, только если не удалось ничего — иначе удачные части сохраняются.
+    # FRED — первым: он отвечает быстро, а биржа иногда зависает до лимита времени задачи.
     ok = 0
+    for name, outcome in update_fred().items():
+        print(f"FRED {name}: {outcome}", flush=True)
+        ok += not outcome.startswith("ошибка")
     for title, step in (("Дней в истории", update_history), ("Последняя цена", update_latest)):
         try:
-            print(f"{title}:", step(today) if step is update_history else step())
+            print(f"{title}:", step(today) if step is update_history else step(), flush=True)
             ok += 1
         except Exception as exc:  # noqa: BLE001
-            print(f"{title}: ошибка: {type(exc).__name__}: {exc}")
-    for name, outcome in update_fred().items():
-        print(f"FRED {name}: {outcome}")
-        ok += not outcome.startswith("ошибка")
+            print(f"{title}: ошибка: {type(exc).__name__}: {exc}", flush=True)
     raise SystemExit(0 if ok else 1)

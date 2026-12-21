@@ -20,8 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Если биржа зависнет, шаг прервётся через 10 минут, а уже скачанное (FRED) всё равно сохранится
       - name: Fetch
         run: python3 fetch.py
+        timeout-minutes: 10
+        continue-on-error: true
 
       - name: Commit
         run: |
